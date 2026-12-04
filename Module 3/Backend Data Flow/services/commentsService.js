@@ -3,15 +3,31 @@ const commentsRepo = require('./../repository/commentsRepo');
 const AppError = require('./../utils/AppError');
 
 /**
- * TODO (Multi-step workflow): add a comment to a post.
- * Model this as an ordered sequence of service methods, ALL CHECKS BEFORE ANY WRITE:
- *   1. The post must exist            -> AppError('Post not found', 404)
- *   2. The post must not be locked    -> AppError('Post is locked for new comments', 409)
- *   3. THEN insert the comment        -> commentsRepo.insert({ postId, authorId: userId, body })
- *   4. THEN bump the post's count     -> postsRepo.incrementCommentCount(postId)
- *   5. return the created comment
- * No write may happen before both checks pass.
+ * Add a comment to a post: an ordered workflow, ALL CHECKS BEFORE ANY WRITE.
  */
+
+// Step 1-2: checks only, no writes.
+async function assertPostAcceptsComments(postId) {
+  const post = await postsRepo.findById(postId);
+  if (!post) {
+    throw new AppError('Post not found', 404);
+  }
+  if (post.locked) {
+    throw new AppError('Post is locked for new comments', 409);
+  }
+  return post;
+}
+
 exports.addComment = async (postId, userId, body) => {
-  throw new AppError('addComment is not implemented yet', 501);
+  // 1-2. Validate first: nothing is written if either check fails.
+  await assertPostAcceptsComments(postId);
+
+  // 3. Insert the comment. The author is the authenticated user, never a body field.
+  const comment = await commentsRepo.insert({ postId, authorId: userId, body });
+
+  // 4. Keep the post's comment count in step with the new comment.
+  await postsRepo.incrementCommentCount(postId);
+
+  // 5. Return the created comment.
+  return comment;
 };

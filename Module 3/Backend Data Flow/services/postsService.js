@@ -7,14 +7,30 @@ exports.getAll = async () => repo.findAll();
 exports.create = async ({ authorId, title, body }) => repo.insert({ authorId, title, body });
 
 /**
- * TODO (Domain rule): edit a post.
- * Implement these guards IN ORDER, each throwing an AppError, before any write:
- *   1. The post must exist          -> AppError('Post not found', 404)
- *   2. Only the author may edit it  -> AppError('You can only edit your own post', 403)
- *   3. It must be within the window  -> AppError('Post can no longer be edited', 403)
- *      (now - post.createdAt must be <= EDIT_WINDOW_MS)
- * Only when all guards pass: return repo.update(postId, changes).
+ * Edit a post. Guards run in order, each throwing an AppError, before any write:
+ *   1. the post must exist       -> 404
+ *   2. only the author may edit  -> 403
+ *   3. within the 24h edit window -> 403
  */
 exports.editPost = async (postId, userId, changes) => {
-  throw new AppError('editPost is not implemented yet', 501);
+  const post = await repo.findById(postId);
+  if (!post) {
+    throw new AppError('Post not found', 404);
+  }
+
+  if (post.authorId !== userId) {
+    throw new AppError('You can only edit your own post', 403);
+  }
+
+  if (Date.now() - post.createdAt > EDIT_WINDOW_MS) {
+    throw new AppError('Post can no longer be edited', 403);
+  }
+
+  // Only editable fields reach the repository: a client can never change
+  // authorId, createdAt, locked or commentCount through this endpoint.
+  const allowed = {};
+  if (changes.title !== undefined) allowed.title = changes.title;
+  if (changes.body !== undefined) allowed.body = changes.body;
+
+  return repo.update(postId, allowed);
 };
