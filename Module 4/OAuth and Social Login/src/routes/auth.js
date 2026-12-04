@@ -37,9 +37,10 @@ router.get(
     failureRedirect: '/auth/failure',
   }),
   (req, res) => {
-    // req.user is the user returned by verifyCallback
-    // Issue YOUR app JWT here and return it as JSON.
-    res.json({ error: 'not implemented' }); // remove this line when you implement
+    // req.user is the user returned by verifyCallback.
+    // Issue our own app JWT — never return Google's accessToken.
+    const token = signToken({ sub: req.user.id, role: req.user.role });
+    res.json({ token });
   },
 );
 
