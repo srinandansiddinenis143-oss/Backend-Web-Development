@@ -8,21 +8,49 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Retry only transient failures: timeouts (AbortError), 429, 5xx, or network
+// errors with no HTTP status. Other 4xx are the caller's fault, so retrying
+// them would only repeat the same failure.
 function isRetryable(error) {
-  // TODO: retry transient errors only: AbortError, 429, 5xx, or network errors.
-  // Never retry 4xx client errors other than 429.
+  if (!error) return false;
+  if (error.name === 'AbortError') return true;
+
+  const status = error.status;
+  if (status === undefined || status === null) return true; // network error, no response
+  if (status === 429) return true;
+  if (status >= 500 && status <= 599) return true;
+  return false;
 }
 
+// Run operation(signal) and abort it if it takes longer than timeoutMs.
 async function withTimeout(operation, timeoutMs) {
-  // TODO: create AbortController, abort after timeoutMs,
-  // call operation(controller.signal), always clear timer in finally.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await operation(controller.signal);
+  } finally {
+    // Always clear the timer, on success or failure, so it never fires late.
+    clearTimeout(timer);
+  }
 }
 
+// Run operation, retrying retryable errors with exponential backoff.
 async function withRetry(operation, options = {}) {
-  // TODO: maxAttempts defaults to 3.
-  // Run operation, retry only isRetryable errors.
-  // Between attempts await sleep(baseDelayMs * 2 ** attempt).
-  // Throw final error after max attempts or non-retryable error.
+  const maxAttempts = options.maxAttempts || 3;
+  const baseDelayMs = options.baseDelayMs ?? 25;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await operation(attempt);
+    } catch (error) {
+      const lastAttempt = attempt >= maxAttempts;
+      if (lastAttempt || !isRetryable(error)) {
+        throw error;
+      }
+      // Backoff grows each time: 50ms, 100ms, 200ms ... with the default 25ms base.
+      await sleep(baseDelayMs * 2 ** attempt);
+    }
+  }
 }
 
 async function getProfileWithAvatar(authorId, avatarClient, options = {}) {
@@ -31,11 +59,15 @@ async function getProfileWithAvatar(authorId, avatarClient, options = {}) {
   const baseDelayMs = options.baseDelayMs || 25;
 
   try {
-    // TODO: compose retry around timeout around avatarClient.getAvatar.
-    // Return { authorId, avatar, degraded: false } on success.
+    // Retry wraps timeout: every attempt gets its own fresh timeout.
+    const avatar = await withRetry(
+      () => withTimeout(signal => avatarClient.getAvatar(authorId, { signal }), timeoutMs),
+      { maxAttempts, baseDelayMs }
+    );
+    return { authorId, avatar, degraded: false };
   } catch (error) {
-    // TODO: return { authorId, avatar: DEFAULT_AVATAR, degraded: true }.
-    // Keep fallback local; do not throw for avatar failure.
+    // The avatar is optional: fall back locally instead of failing the whole profile.
+    return { authorId, avatar: DEFAULT_AVATAR, degraded: true };
   }
 }
 
