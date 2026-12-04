@@ -45,8 +45,29 @@ const { users, nextId } = require('../data');
 // Hint: use Array.prototype.find() on `users`. No database, no await needed.
 // ───────────────────────────────────────────────────────────────────────────────
 async function verifyCallback(accessToken, refreshToken, profile, done) {
-  // Replace this stub with your implementation.
-  return done(null, false);
+  try {
+    // 1. Returning OAuth user — googleId is Google's permanent id.
+    const byGoogleId = users.find((u) => u.googleId === profile.id);
+    if (byGoogleId) return done(null, byGoogleId);
+
+    const email = profile.emails?.[0]?.value;
+    const name = profile.displayName;
+
+    // 2. Existing local account — link only if Google verified the email.
+    const byEmail = email ? users.find((u) => u.email === email) : undefined;
+    if (byEmail) {
+      if (profile._json?.email_verified !== true) return done(null, false);
+      byEmail.googleId = profile.id;
+      return done(null, byEmail);
+    }
+
+    // 3. Brand-new user — least privilege by default.
+    const newUser = { id: nextId(), googleId: profile.id, email, name, role: 'member' };
+    users.push(newUser);
+    return done(null, newUser);
+  } catch (err) {
+    return done(err);
+  }
 }
 
 passport.use(
